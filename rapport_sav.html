@@ -373,7 +373,7 @@ canvas#sigPad{border:1.5px dashed var(--line);border-radius:8px;background:#fff;
   </div>
   <div style="display:flex;align-items:center;gap:10px;">
     <span id="userNameDisplay" style="font-size:12px;color:#A8CDE0;"></span>
-    <button onclick="signOut()" style="font-size:12px;background:rgba(255,255,255,0.1);border:none;color:#A8CDE0;padding:6px 12px;border-radius:6px;cursor:pointer;">Déconnexion</button>
+    <button onclick="doLogout()" style="font-size:12px;background:rgba(255,255,255,0.1);border:none;color:#A8CDE0;padding:6px 12px;border-radius:6px;cursor:pointer;">Déconnexion</button>
   </div>
 </div>
 <div id="installBanner">
@@ -3657,6 +3657,18 @@ async function loadReportFromStorage(id) {
     } catch(e) {}
     return local ? JSON.parse(local) : null;
   } catch(e) { return null; }
+}
+
+
+function validateForm() {
+  // Validation minimale — nom du client obligatoire
+  const nom = state.client?.nom || '';
+  const rue = state.client?.rue || '';
+  if (!nom.trim()) {
+    showToast('⚠️ Veuillez remplir le nom du client', true);
+    return false;
+  }
+  return true;
 }
 
 async function saveReportToStorage() {
