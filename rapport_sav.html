@@ -978,16 +978,21 @@ function enterApp() {
 }
 
 /* --- Déconnexion --- */
-function doLogout() {
+async function doLogout() {
   _userRole = _techNom = _displayName = _accessToken = null;
   _testMode = false;
-  if (_msalInstance) {
-    const accounts = _msalInstance.getAllAccounts();
-    if (accounts.length > 0) {
-      _msalInstance.logoutRedirect({ account: accounts[0] });
-      return;
+  // Vider le cache MSAL du localStorage
+  Object.keys(localStorage).filter(k=>k.startsWith('msal.')||k.startsWith('savmarti_secack')).forEach(k=>localStorage.removeItem(k));
+  try {
+    if (_msalInstance) {
+      const accounts = _msalInstance.getAllAccounts();
+      if (accounts.length > 0) {
+        await _msalInstance.logoutRedirect({ account: accounts[0], postLogoutRedirectUri: location.href });
+        return;
+      }
     }
-  }
+  } catch(e) {}
+  _msalInstance = null;
   document.getElementById('authOverlay').classList.add('visible');
   showSetupPanel();
 }
