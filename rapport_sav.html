@@ -871,6 +871,11 @@ async function initMSAL() {
     await handleMicrosoftLogin(resp.account);
     return resp;
   }
+  // Bloquer la reconnexion si l'utilisateur vient de se déconnecter
+  if (localStorage.getItem('savmarti_logout') === '1') {
+    localStorage.removeItem('savmarti_logout');
+    return false;
+  }
   const accounts = _msalInstance.getAllAccounts();
   if (accounts.length > 0) {
     try {
@@ -879,6 +884,8 @@ async function initMSAL() {
         account: accounts[0],
       });
       _accessToken = silent.accessToken;
+      // Reconnexion silencieuse : charger le rôle depuis users.json
+      await handleMicrosoftLogin(accounts[0]);
       return silent;
     } catch(e) { return false; }
   }
@@ -982,7 +989,8 @@ async function doLogout() {
   _userRole = _techNom = _displayName = _accessToken = null;
   _testMode = false;
   // Vider le cache MSAL du localStorage
-  Object.keys(localStorage).filter(k=>k.startsWith('msal.')||k.startsWith('savmarti_secack')).forEach(k=>localStorage.removeItem(k));
+  localStorage.setItem('savmarti_logout', '1');
+  Object.keys(localStorage).filter(k=>k.startsWith('savmarti_secack')).forEach(k=>localStorage.removeItem(k));
   try {
     if (_msalInstance) {
       const accounts = _msalInstance.getAllAccounts();
@@ -3634,6 +3642,107 @@ async function maybeAutoLoadPendingIntake(){
   renderFormAll();
   showToast('Demande en attente chargée : '+(full.client.nom||'sans nom'));
 }
+
+
+/* ===================== SAVE / LOAD RAPPORT ===================== */
+
+async function loadReportFromStorage(id) {
+  try {
+    const local = safeStorage.getItem(LS_PREFIX+'r_'+id);
+    if (_testMode || !_accessToken) return local ? JSON.parse(local) : null;
+    // Essayer OneDrive d'abord, fallback localStorage
+    try {
+      const cloud = await odGet('rapport_'+id+'.json');
+      if (cloud) { safeStorage.setItem(LS_PREFIX+'r_'+id, JSON.stringify(cloud)); return cloud; }
+    } catch(e) {}
+    return local ? JSON.parse(local) : null;
+  } catch(e) { return null; }
+}
+
+async function saveReportToStorage() {
+  if (!validateForm()) return;
+  const id = state.currentId || ('r_'+(Date.now()));
+  state.currentId = id;
+  const data = Object.assign({}, state, { id, savedAt: new Date().toISOString() });
+  // Sauvegarder localement
+  safeStorage.setItem(LS_PREFIX+'r_'+id, JSON.stringify(data));
+  // Sauvegarder sur OneDrive
+  if (!_testMode && _accessToken) {
+    try { await odPut('rapport_'+id+'.json', data); } catch(e) { console.warn('OneDrive write failed:', e); }
+  }
+  // Mettre à jour l'index
+  if (historyCache === null) historyCache = await loadIndex();
+  const existing = historyCache.findIndex(e => e.id === id);
+  const entry = buildIndexEntry(data);
+  if (existing >= 0) historyCache[existing] = entry; else historyCache.unshift(entry);
+  await saveIndex(historyCache);
+  showToast('✅ Rapport enregistré');
+  renderFormAll();
+}
+
+async function saveIntakeToStorage() {
+  const c = intakeState.client;
+  if (!c.nom && !c.prenom) { showToast('⚠️ Veuillez remplir au moins le nom du client', true); return; }
+  const id = intakeState.currentId || ('r_'+(Date.now()));
+  intakeState.currentId = id;
+  const data = Object.assign({}, intakeState, { id, savedAt: new Date().toISOString(), status: intakeState.urgent ? 'urgente' : 'nouvelle' });
+  safeStorage.setItem(LS_PREFIX+'r_'+id, JSON.stringify(data));
+  if (!_testMode && _accessToken) {
+    try { await odPut('rapport_'+id+'.json', data); } catch(e) { console.warn('OneDrive write failed:', e); }
+  }
+  if (historyCache === null) historyCache = await loadIndex();
+  const existing = historyCache.findIndex(e => e.id === id);
+  const entry = buildIndexEntryIntake(data);
+  if (existing >= 0) historyCache[existing] = entry; else historyCache.unshift(entry);
+  await saveIndex(historyCache);
+  showToast('✅ Demande enregistrée');
+  intakeState = freshIntake();
+  renderIntakeAll();
+  renderDash();
+}
+
+async function deleteReportFromStorage(id) {
+  safeStorage.removeItem(LS_PREFIX+'r_'+id);
+  if (!_testMode && _accessToken) odDelete('rapport_'+id+'.json').catch(()=>{});
+  historyCache = (historyCache||[]).filter(e=>e.id!==id);
+  await saveIndex(historyCache);
+  paintHistory(historyCache);
+  showToast('Rapport supprimé');
+}
+
+function buildIndexEntry(s) {
+  const a = s.appareils && s.appareils[0];
+  return {
+    id: s.id || s.currentId,
+    nom: s.client?.nom || '', prenom: s.client?.prenom || '',
+    npa: s.client?.npa || '', localite: s.client?.localite || '',
+    devices: a ? (a.marque+' '+a.type).trim() : '',
+    date: s.date || '', rdvDate: s.rdvDate || '', rdvHeure: s.rdvHeure || '',
+    technicien: s.technicien || '', techniciens: s.techniciens || [],
+    status: s.status || 'en_cours', urgent: !!s.urgent,
+    savedAt: s.savedAt || '',
+  };
+}
+
+function buildIndexEntryIntake(s) {
+  const a = s.appareils && s.appareils[0];
+  return {
+    id: s.id || s.currentId,
+    nom: s.client?.nom || '', prenom: s.client?.prenom || '',
+    npa: s.client?.npa || '', localite: s.client?.localite || '',
+    clientNom: s.client?.nom || '', clientPrenom: s.client?.prenom || '',
+    clientRue: (s.client?.rue||'')+' '+(s.client?.numero||''), clientDomicile: (s.client?.npa||'')+' '+(s.client?.localite||''),
+    devices: a ? (a.marque+' '+a.type).trim() : '',
+    appareil: a ? (a.marque+' '+a.type).trim() : '',
+    date: s.rdv?.date || '', rdvDate: s.rdv?.date || '', rdvHeure: s.rdv?.heure || '',
+    technicien: s.rdv?.techniciens?.[0] || '', techniciens: s.rdv?.techniciens || [],
+    deuxMonteurs: s.appareils?.some(ap=>ap.deuxMonteurs) || false,
+    status: s.status || 'nouvelle', urgent: !!s.urgent,
+    savedAt: s.savedAt || '',
+  };
+}
+
+function isSecretary() { return _userRole === 'secretariat' || _userRole === 'administration'; }
 
 /* ===================== HISTORY VIEW ===================== */
 async function renderHistoryView(){
