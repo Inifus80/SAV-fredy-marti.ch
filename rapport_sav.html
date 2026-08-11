@@ -283,6 +283,7 @@ canvas#sigPad{border:1.5px dashed var(--line);border-radius:8px;background:#fff;
 #print-area .psig{margin-top:22px;display:flex;justify-content:space-between;align-items:flex-end;border-top:1px solid #eee;padding-top:14px;}
 #print-area .pfooter{margin-top:18px;padding-top:8px;border-top:1.5px solid #d0e4f5;text-align:center;font-size:10px;color:#888;line-height:1.8;}
 </style>
+<script src="https://alcdn.msauth.net/browser/2.38.3/js/msal-browser.min.js" crossorigin="anonymous"></script>
 </head>
 <body>
 
@@ -438,7 +439,19 @@ function loadMSAL(){
   return new Promise(resolve=>{
     if(window.msal){ resolve(true); return; }
     const s = document.createElement('script');
-    s.src = 'https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.28.0/dist/msal-browser.min.js';
+    // Essayer plusieurs CDN en cascade
+    const cdns = [
+      'https://alcdn.msauth.net/browser/2.38.3/js/msal-browser.min.js',
+      'https://unpkg.com/@azure/msal-browser@2.38.3/dist/msal-browser.min.js',
+    ];
+    let idx = 0;
+    function tryNext() {
+      if (idx >= cdns.length) { reject(new Error('CDN indisponible')); return; }
+      s.src = cdns[idx++];
+    }
+    s.onerror = tryNext;
+    tryNext(); return;
+    s.src = ''; // unreachable
     s.onload = ()=>resolve(true);
     s.onerror = ()=>resolve(false);
     document.head.appendChild(s);
@@ -2488,6 +2501,7 @@ function renderFormAll(){
 }
 
 function esc(s){ return (s===undefined||s===null)?'':String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;'); }
+function chf(v){ const n=parseFloat(v)||0; return n.toFixed(2).replace('.','.'); }
 /* Combine rue + numéro + étage en une ligne d'adresse lisible */
 function fullAddress(obj){
   if(!obj) return '';
